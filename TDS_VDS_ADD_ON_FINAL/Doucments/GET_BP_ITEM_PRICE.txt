@@ -1,0 +1,78 @@
+CREATE PROCEDURE GET_BP_ITEM_PRICE
+(
+    IN BPCode NVARCHAR(20),
+    IN ItemCode NVARCHAR(50),
+    IN Date DATE
+)
+LANGUAGE SQLSCRIPT
+AS
+BEGIN
+
+    CREATE LOCAL TEMPORARY TABLE #RESULTS
+    (
+        "CardCode" NVARCHAR(20),
+        "ItemCode" NVARCHAR(50),
+        "Price" DECIMAL(19,4),
+        "DataForm" NVARCHAR(50)
+    );
+
+    -----------------------------------------------------------------
+    -- Step 1: Insert Blanket Agreement Price if available
+    -----------------------------------------------------------------
+    INSERT INTO #RESULTS
+    SELECT 
+        T0."BpCode" AS "CardCode",
+        T1."ItemCode",
+        T1."UnitPrice" AS "Price",
+        'Blanket Agreement' AS "DataForm"
+    FROM "OOAT" T0
+    INNER JOIN "OAT1" T1 ON T1."AgrNo" = T0."AbsID"
+    WHERE T0."BpCode" = :BPCode
+      AND T1."ItemCode" = :ItemCode
+      AND T0."Status" = 'A'
+      AND :Date BETWEEN T0."StartDate" AND T0."EndDate"
+    LIMIT 1;
+
+    -----------------------------------------------------------------
+    -- Step 2: If no Blanket Agreement, insert Special Price
+    -----------------------------------------------------------------
+    IF (SELECT COUNT(*) FROM #RESULTS) = 0 THEN
+        INSERT INTO #RESULTS
+        SELECT 
+            T0."CardCode",
+            T0."ItemCode",
+            T0."Price",
+            'Special Price' AS "DataForm"
+        FROM "OSPP" T0
+        WHERE T0."CardCode" = :BPCode
+          AND T0."ItemCode" = :ItemCode
+          AND T0."Valid" = 'Y'
+          AND :Date BETWEEN T0."ValidFrom" AND T0."ValidTo"
+        LIMIT 1;
+    END IF;
+
+    -----------------------------------------------------------------
+    -- Step 3: If no Special Price, insert Default Price List
+    -----------------------------------------------------------------
+    IF (SELECT COUNT(*) FROM #RESULTS) = 0 THEN
+        INSERT INTO #RESULTS
+        SELECT 
+            T0."CardCode",
+            T2."ItemCode",
+            T2."Price",
+            'Price List' AS "DataForm"
+        FROM "OCRD" T0
+        INNER JOIN "OPLN" T1 ON T1."ListNum" = T0."ListNum"
+        INNER JOIN "ITM1" T2 ON T2."PriceList" = T1."ListNum"
+        WHERE T0."CardCode" = :BPCode
+          AND T2."ItemCode" = :ItemCode
+        LIMIT 1;
+    END IF;
+
+    -----------------------------------------------------------------
+    -- Final Result
+    -----------------------------------------------------------------
+    SELECT * FROM #RESULTS;
+    DROP TABLE #RESULTS;
+
+END;
